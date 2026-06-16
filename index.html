@@ -1,0 +1,1155 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>네온 크로니클 JRPG</title>
+    <!-- Tailwind CSS 로드 -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Cinzel:wght@700;900&family=Orbitron:wght@400;700;900&display=swap');
+        
+        .font-fantasy { font-family: 'Cinzel', serif; }
+        .font-neon { font-family: 'Orbitron', sans-serif; }
+        
+        body {
+            touch-action: none; /* 모바일 밀림 방지 */
+            background-color: #020617;
+        }
+        
+        /* 커스텀 스크롤바 */
+        #combat-log::-webkit-scrollbar { width: 4px; }
+        #combat-log::-webkit-scrollbar-track { background: rgba(15, 23, 42, 0.6); }
+        #combat-log::-webkit-scrollbar-thumb { background: #3b82f6; border-radius: 2px; }
+        
+        /* 네온 글로우 클래스 */
+        .glow-cyan { text-shadow: 0 0 8px #06b6d4, 0 0 20px #0891b2; }
+        .glow-amber { text-shadow: 0 0 8px #f59e0b, 0 0 20px #d97706; }
+        .glow-pink { text-shadow: 0 0 8px #ec4899, 0 0 20px #db2777; }
+        
+        /* 깜빡임 애니메이션 */
+        @keyframes pulseBorder {
+            0%, 100% { border-color: rgba(6, 182, 212, 0.4); }
+            50% { border-color: rgba(236, 72, 153, 0.8); }
+        }
+        .main-frame {
+            animation: pulseBorder 4s infinite;
+        }
+    </style>
+</head>
+<body class="text-slate-100 flex items-center justify-center min-h-screen p-2 overflow-hidden select-none">
+
+    <!-- 메인 게임 프레임워크 -->
+    <div class="main-frame relative w-full max-w-lg aspect-[9/16] bg-slate-950 rounded-3xl overflow-hidden border-2 border-cyan-500/40 shadow-[0_0_40px_rgba(6,182,212,0.15)] flex flex-col">
+        
+        <!-- 상단 HUD 영역 -->
+        <div class="bg-slate-900/90 border-b border-slate-800 p-3 flex justify-between items-center z-10 font-neon">
+            <div>
+                <p class="text-[9px] text-cyan-400 font-bold tracking-widest">HERO STATUS</p>
+                <p id="hud-level-text" class="text-xs font-black text-white glow-cyan">LV.1 WARRIOR</p>
+            </div>
+            <div class="text-center">
+                <p class="text-[9px] text-pink-400 font-bold tracking-widest">DUNGEON FLOOR</p>
+                <p id="hud-floor-text" class="text-xs font-black text-pink-400 glow-pink">B1 DEPTHS</p>
+            </div>
+            <div class="text-right">
+                <p class="text-[9px] text-amber-500 font-bold tracking-widest">GOLD COINS</p>
+                <p id="hud-gold-text" class="text-xs font-black text-yellow-400 glow-amber">🪙 30 G</p>
+            </div>
+        </div>
+
+        <!-- 실시간 능력치 및 체력바 정보 영역 -->
+        <div class="bg-slate-900/50 p-2.5 border-b border-slate-800/80 flex flex-col gap-1.5 z-10 font-neon text-[10px]">
+            <div class="flex items-center justify-between">
+                <span class="text-rose-400 font-bold">❤️ HP (HEALTH GAUGE)</span>
+                <span id="hud-hp-val" class="font-bold text-rose-200">40 / 40</span>
+            </div>
+            <div class="w-full bg-slate-950 h-2 rounded-full overflow-hidden border border-rose-500/20">
+                <div id="hud-hp-bar" class="h-full bg-gradient-to-r from-red-600 to-rose-400 transition-all duration-150" style="width: 100%"></div>
+            </div>
+
+            <div class="flex items-center justify-between">
+                <span class="text-cyan-400 font-bold">✨ EXP (EXPERIENCE)</span>
+                <span id="hud-exp-val" class="font-bold text-cyan-200">0 / 15</span>
+            </div>
+            <div class="w-full bg-slate-950 h-1.5 rounded-full overflow-hidden border border-cyan-500/20">
+                <div id="hud-exp-bar" class="h-full bg-gradient-to-r from-cyan-500 to-blue-500 transition-all duration-150" style="width: 0%"></div>
+            </div>
+        </div>
+
+        <!-- 게임 드로잉 뷰포트 (Canvas) -->
+        <div class="relative flex-1 bg-slate-950 w-full overflow-hidden flex items-center justify-center">
+            <canvas id="gameCanvas" class="w-full h-full block"></canvas>
+            
+            <!-- 인게임 퀵 포탈 오픈 안내 배너 -->
+            <div id="portal-banner" class="absolute inset-x-0 top-1/4 text-center pointer-events-none hidden transition-all duration-300">
+                <h1 class="text-2xl font-black text-cyan-400 font-fantasy tracking-wider animate-pulse glow-cyan">🌀 PORTAL UNLOCKED!</h1>
+                <p class="text-[9px] text-cyan-300 uppercase font-neon">Floor cleared. Find the glowing portal!</p>
+            </div>
+        </div>
+
+        <!-- 하단 전술 컨트롤 패널 -->
+        <div class="bg-slate-900 border-t border-slate-800 p-3 flex flex-col gap-3 relative z-10">
+            
+            <!-- 실시간 행동/전투 텍스트 기록 로그 -->
+            <div id="combat-log" class="h-16 bg-slate-950/90 rounded-xl p-2.5 overflow-y-auto font-mono text-[10.5px] text-slate-400 border border-slate-800/60 space-y-1">
+                <div class="text-cyan-400 font-bold">🛡️ 던전의 입구가 열렸습니다. 몬스터를 피해 보물들을 획득하세요!</div>
+            </div>
+
+            <!-- 상황별 조종 인터페이스 (가변형 배치) -->
+            <div class="grid grid-cols-12 gap-3 items-center">
+                
+                <!-- 왼쪽 영역: 포션 및 공용 단추 -->
+                <div class="col-span-4 flex flex-col gap-2">
+                    <button id="btn-potion" class="w-full py-3 bg-gradient-to-b from-emerald-600/20 to-emerald-950/40 hover:from-emerald-600/30 hover:to-emerald-900/40 border border-emerald-500/30 rounded-2xl flex flex-col items-center justify-center shadow-lg active:scale-95 transition-all">
+                        <span class="text-xl">🧪</span>
+                        <span class="text-[9px] font-bold mt-1 text-slate-200 font-neon">POTION (<span id="potion-badge">1</span>)</span>
+                        <span class="text-[7.5px] text-emerald-400 font-bold mt-0.5">Heal +25 HP</span>
+                    </button>
+                </div>
+
+                <!-- 오른쪽 영역: 탐험용 방향 패드 (D-Pad) -->
+                <div id="explore-pad" class="col-span-8 flex justify-center items-center">
+                    <div class="grid grid-cols-3 gap-1 w-28 h-28 relative">
+                        <div></div>
+                        <button id="btn-up" class="py-2.5 bg-slate-800 hover:bg-slate-750 border border-slate-700/60 rounded-xl flex items-center justify-center text-white font-bold active:scale-90 transition-transform">🔺</button>
+                        <div></div>
+                        <button id="btn-left" class="py-2.5 bg-slate-800 hover:bg-slate-750 border border-slate-700/60 rounded-xl flex items-center justify-center text-white font-bold active:scale-90 transition-transform">◀️</button>
+                        <div class="flex items-center justify-center text-[9px] text-slate-500 font-black font-neon">MOVE</div>
+                        <button id="btn-right" class="py-2.5 bg-slate-800 hover:bg-slate-750 border border-slate-700/60 rounded-xl flex items-center justify-center text-white font-bold active:scale-90 transition-transform">▶️</button>
+                        <div></div>
+                        <button id="btn-down" class="py-2.5 bg-slate-800 hover:bg-slate-750 border border-slate-700/60 rounded-xl flex items-center justify-center text-white font-bold active:scale-90 transition-transform">🔻</button>
+                        <div></div>
+                    </div>
+                </div>
+
+                <!-- 오른쪽 영역: 전투용 액션 스페셜 패드 (Combat Commands) -->
+                <div id="battle-pad" class="col-span-8 grid grid-cols-2 gap-2 hidden">
+                    <button id="btn-slash" class="py-3.5 bg-gradient-to-b from-rose-600/30 to-rose-950/60 border border-rose-500/40 rounded-xl flex flex-col items-center justify-center active:scale-95 transition-transform">
+                        <span class="text-sm">⚔️ 참격 (SLASH)</span>
+                        <span class="text-[8px] text-rose-300 mt-0.5">신속히 강타</span>
+                    </button>
+                    <button id="btn-parry" class="py-3.5 bg-gradient-to-b from-amber-600/30 to-amber-950/60 border border-amber-500/40 rounded-xl flex flex-col items-center justify-center active:scale-95 transition-transform">
+                        <span class="text-sm">🛡️ 받아치기 (PARRY)</span>
+                        <span class="text-[8px] text-amber-300 mt-0.5">반사 및 스턴 유도</span>
+                    </button>
+                    <button id="btn-skills" class="col-span-2 py-2.5 bg-gradient-to-r from-cyan-600/20 to-blue-600/20 border border-cyan-500/30 rounded-xl flex items-center justify-center gap-1.5 active:scale-95 transition-transform">
+                        <span class="text-xs font-bold text-cyan-200">🔥 플레임 스트라이크 (Rage 30 소모)</span>
+                    </button>
+                </div>
+
+            </div>
+        </div>
+
+        <!-- [1] 시작 로비 타이틀 화면 -->
+        <div id="start-screen" class="absolute inset-0 bg-slate-950/95 flex flex-col items-center justify-center p-6 z-20 transition-all duration-300">
+            <div class="text-7xl mb-4 animate-bounce">🏰</div>
+            <h1 class="text-3xl font-black text-center text-cyan-400 font-fantasy tracking-wider uppercase mb-1 glow-cyan">NEON CHRONICLES</h1>
+            <p class="text-xs text-cyan-500/70 font-neon uppercase tracking-widest mb-6">Warrior's Path Roguelike JRPG</p>
+            <p class="text-xs text-slate-400 text-center max-w-xs mb-8 leading-relaxed">
+                빛바랜 가상 던전 콜로세움에 복사된 전사의 투혼!<br>
+                실시간 순찰하는 몬스터를 제거하고 비밀의 포탈을 찾아 끝없는 아래층 성궤로 도달하십시오.
+            </p>
+            <button id="btn-start" class="px-8 py-4 bg-gradient-to-r from-cyan-600 to-blue-600 hover:brightness-110 active:scale-95 transition-all text-white font-black tracking-wider rounded-2xl shadow-lg border border-cyan-400">
+                🛡️ 무한의 던전 입장하기
+            </button>
+        </div>
+
+        <!-- [2] 웨이브/포탈 통과 전설의 상점 화면 -->
+        <div id="shop-screen" class="absolute inset-0 bg-slate-950/95 flex flex-col items-center justify-center p-6 z-20 hidden">
+            <div class="text-5xl mb-2">🏪</div>
+            <h2 class="text-2xl font-black text-amber-500 font-fantasy mb-1 glow-amber">MERCHANT SHELTER</h2>
+            <p class="text-[10px] text-slate-400 mb-6 font-neon">A mysterious merchant is enhancing legendary items.</p>
+
+            <div class="text-sm font-bold text-amber-400 mb-4 flex items-center gap-1 font-neon">
+                🪙 MY COINS: <span id="shop-gold-val" class="text-lg text-white font-black">30</span> G
+            </div>
+
+            <!-- 강화 상점 아이템 리스트 -->
+            <div class="w-full space-y-3 mb-6 max-w-xs font-neon">
+                <!-- 공격 연마 -->
+                <button id="shop-buy-atk" class="w-full flex justify-between items-center bg-slate-900 p-3 rounded-xl border border-slate-800 hover:border-rose-500 transition-colors text-left active:scale-95">
+                    <div>
+                        <div class="font-bold text-xs text-rose-400">⚔️ 루비 플레임 그레이트소드</div>
+                        <div class="text-[9px] text-slate-500">대검 예리도를 영구히 단련하여 공격력 +4</div>
+                    </div>
+                    <span id="shop-atk-cost" class="text-xs font-bold text-amber-400 bg-slate-950 px-2.5 py-1 rounded border border-slate-800">🪙 25G</span>
+                </button>
+                <!-- 갑옷 강화 -->
+                <button id="shop-buy-def" class="w-full flex justify-between items-center bg-slate-900 p-3 rounded-xl border border-slate-800 hover:border-cyan-500 transition-colors text-left active:scale-95">
+                    <div>
+                        <div class="font-bold text-xs text-cyan-400">🛡️ 고대 용비늘 방패</div>
+                        <div class="text-[9px] text-slate-500">피해 차단 효율을 영구 보정하여 받는 피해 -1</div>
+                    </div>
+                    <span id="shop-def-cost" class="text-xs font-bold text-amber-400 bg-slate-950 px-2.5 py-1 rounded border border-slate-800">🪙 35G</span>
+                </button>
+                <!-- 엘릭서 보충 -->
+                <button id="shop-buy-pot" class="w-full flex justify-between items-center bg-slate-900 p-3 rounded-xl border border-slate-800 hover:border-emerald-500 transition-colors text-left active:scale-95">
+                    <div>
+                        <div class="font-bold text-xs text-emerald-400">🧪 전술 치유 엘릭서 보급</div>
+                        <div class="text-[9px] text-slate-500">인벤토리에 즉시 치유 포션 1개 주입 비축</div>
+                    </div>
+                    <span id="shop-pot-cost" class="text-xs font-bold text-amber-400 bg-slate-950 px-2.5 py-1 rounded border border-slate-800">🪙 15G</span>
+                </button>
+            </div>
+
+            <button id="btn-shop-close" class="px-8 py-3 bg-slate-800 hover:bg-slate-700 active:scale-95 transition-all text-slate-100 font-bold text-xs rounded-xl border border-slate-700 font-neon">
+                🔙 대화 종료 (탐험 재개하기)
+            </button>
+        </div>
+
+        <!-- [3] 영웅 전사(戰死) 오버레이 화면 -->
+        <div id="gameover-screen" class="absolute inset-0 bg-slate-950/95 flex flex-col items-center justify-center p-6 z-20 hidden">
+            <div class="text-6xl mb-4 animate-bounce">💀</div>
+            <h1 class="text-3xl font-black text-rose-500 font-fantasy uppercase tracking-widest mb-1 glow-pink">WARRIOR DEFEATED</h1>
+            <p class="text-xs text-slate-400 mb-6">Your soul faded back into the neon matrix depths.</p>
+            
+            <div class="bg-slate-900 p-4 rounded-xl border border-slate-800 w-full max-w-xs text-sm mb-6 space-y-2 font-neon">
+                <div class="flex justify-between"><span class="text-slate-500">최종 도달한 지하층수</span><span id="go-floor" class="text-pink-400 font-bold">B1 DEPTHS</span></div>
+                <div class="flex justify-between"><span class="text-slate-500">처치한 사악한 영혼</span><span id="go-kills" class="text-rose-400 font-bold">0 MONSTERS</span></div>
+            </div>
+
+            <button id="btn-retry" class="px-8 py-4 bg-gradient-to-r from-rose-600 to-pink-600 hover:brightness-110 active:scale-95 transition-all text-white font-bold tracking-widest rounded-2xl border border-rose-400 font-neon">
+                🛡️ 영혼의 힘을 동기화하여 재도전
+            </button>
+        </div>
+
+    </div>
+
+    <script>
+        (() => {
+            // --- 합성 효과음 제어 (Web Audio API) ---
+            const audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+            
+            function playSound(type) {
+                if (audioCtx.state === 'suspended') {
+                    audioCtx.resume();
+                }
+                const osc = audioCtx.createOscillator();
+                const gain = audioCtx.createGain();
+                osc.connect(gain);
+                gain.connect(audioCtx.destination);
+
+                if (type === 'move') {
+                    // 미세한 부스럭 서걱거림
+                    osc.type = 'sine';
+                    osc.frequency.setValueAtTime(120, audioCtx.currentTime);
+                    osc.frequency.linearRampToValueAtTime(30, audioCtx.currentTime + 0.08);
+                    gain.gain.setValueAtTime(0.04, audioCtx.currentTime);
+                    gain.gain.linearRampToValueAtTime(0.001, audioCtx.currentTime + 0.08);
+                    osc.start();
+                    osc.stop(audioCtx.currentTime + 0.08);
+                } else if (type === 'slash') {
+                    // 검 베기 날카로운 바람소리
+                    osc.type = 'triangle';
+                    osc.frequency.setValueAtTime(500, audioCtx.currentTime);
+                    osc.frequency.exponentialRampToValueAtTime(60, audioCtx.currentTime + 0.15);
+                    gain.gain.setValueAtTime(0.12, audioCtx.currentTime);
+                    gain.gain.linearRampToValueAtTime(0.001, audioCtx.currentTime + 0.15);
+                    osc.start();
+                    osc.stop(audioCtx.currentTime + 0.15);
+                } else if (type === 'hit') {
+                    // 둔탁한 타격
+                    osc.type = 'sawtooth';
+                    osc.frequency.setValueAtTime(140, audioCtx.currentTime);
+                    osc.frequency.linearRampToValueAtTime(20, audioCtx.currentTime + 0.12);
+                    gain.gain.setValueAtTime(0.2, audioCtx.currentTime);
+                    gain.gain.linearRampToValueAtTime(0.001, audioCtx.currentTime + 0.12);
+                    osc.start();
+                    osc.stop(audioCtx.currentTime + 0.12);
+                } else if (type === 'parry') {
+                    // 날카로운 금속 챙그랑
+                    osc.type = 'sine';
+                    osc.frequency.setValueAtTime(980, audioCtx.currentTime);
+                    osc.frequency.linearRampToValueAtTime(1600, audioCtx.currentTime + 0.05);
+                    osc.frequency.linearRampToValueAtTime(440, audioCtx.currentTime + 0.25);
+                    gain.gain.setValueAtTime(0.2, audioCtx.currentTime);
+                    gain.gain.linearRampToValueAtTime(0.001, audioCtx.currentTime + 0.25);
+                    osc.start();
+                    osc.stop(audioCtx.currentTime + 0.25);
+                } else if (type === 'heal') {
+                    // 치료 마법적 상승 아르페지오
+                    osc.type = 'sine';
+                    osc.frequency.setValueAtTime(350, audioCtx.currentTime);
+                    osc.frequency.exponentialRampToValueAtTime(700, audioCtx.currentTime + 0.25);
+                    gain.gain.setValueAtTime(0.08, audioCtx.currentTime);
+                    gain.gain.linearRampToValueAtTime(0.001, audioCtx.currentTime + 0.25);
+                    osc.start();
+                    osc.stop(audioCtx.currentTime + 0.25);
+                } else if (type === 'coin') {
+                    // 영롱한 전리품 코인 수집음
+                    osc.type = 'sine';
+                    osc.frequency.setValueAtTime(587.33, audioCtx.currentTime); // D5
+                    osc.frequency.setValueAtTime(698.46, audioCtx.currentTime + 0.08); // F5
+                    osc.frequency.setValueAtTime(880.00, audioCtx.currentTime + 0.16); // A5
+                    gain.gain.setValueAtTime(0.05, audioCtx.currentTime);
+                    gain.gain.linearRampToValueAtTime(0.001, audioCtx.currentTime + 0.3);
+                    osc.start();
+                    osc.stop(audioCtx.currentTime + 0.3);
+                } else if (type === 'nextfloor') {
+                    // 심해 던전 공명
+                    osc.type = 'sawtooth';
+                    osc.frequency.setValueAtTime(110, audioCtx.currentTime);
+                    osc.frequency.linearRampToValueAtTime(30, audioCtx.currentTime + 0.6);
+                    gain.gain.setValueAtTime(0.18, audioCtx.currentTime);
+                    gain.gain.linearRampToValueAtTime(0.001, audioCtx.currentTime + 0.6);
+                    osc.start();
+                    osc.stop(audioCtx.currentTime + 0.6);
+                }
+            }
+
+            // --- STREAMING_CHUNK: 가상 엔진 데이터 테이블 구축... ---
+            const canvas = document.getElementById('gameCanvas');
+            const ctx = canvas.getContext('2d');
+
+            const GRID_ROWS = 9;
+            const GRID_COLS = 9;
+            let tileSize = 0;
+
+            function scaleCanvas() {
+                canvas.width = canvas.parentElement.clientWidth;
+                canvas.height = canvas.parentElement.clientHeight;
+                tileSize = canvas.width / GRID_COLS;
+            }
+            scaleCanvas();
+            window.addEventListener('resize', scaleCanvas);
+
+            // 게임 마스터 데이터 상태
+            let game = {
+                state: 'TITLE', // TITLE, EXPLORE, COMBAT, SHOP, GAMEOVER
+                stage: 1,
+                gold: 30,
+                kills: 0,
+                upgradeCosts: { atk: 25, def: 35, pot: 15 }
+            };
+
+            // 전사 플레이어 스펙
+            let warrior = {
+                x: 1,
+                y: 1,
+                level: 1,
+                hp: 40,
+                maxHp: 40,
+                atk: 8,
+                def: 0,
+                exp: 0,
+                maxExp: 15,
+                potions: 1,
+                rage: 0,
+                combatState: 'idle', // idle, slashing, guarding, hurting
+                combatTimer: 0,
+                guardActive: false
+            };
+
+            // 타일 정수형 정의
+            const TILE_FLOOR = 0;
+            const TILE_WALL = 1;
+            const TILE_PORTAL = 2;
+            const TILE_SHOP = 3;
+            const TILE_CHEST = 4;
+
+            let mapGrid = [];
+            let mapEntities = [];
+            let floatingTexts = [];
+            let combatParticles = [];
+            let activeCombatMonster = null;
+            let isPortalOpen = false;
+
+            // 몬스터 종류별 프로필 정의
+            const monsterTemplates = [
+                { name: "네온 퍼플 슬라임", emoji: "👾", baseHp: 15, baseAtk: 4, exp: 5, gold: 8 },
+                { name: "루비 바이퍼 뱀", emoji: "🐍", baseHp: 22, baseAtk: 6, exp: 8, gold: 12 },
+                { name: "골드 고블린 전사", emoji: "👹", baseHp: 32, baseAtk: 10, exp: 12, gold: 18 },
+                { name: "철갑 가고일 석상", emoji: "🦇", baseHp: 50, baseAtk: 14, exp: 20, gold: 28 },
+                { name: "네더 오메가 드래곤", emoji: "🐉", baseHp: 90, baseAtk: 20, exp: 45, gold: 50 }
+            ];
+
+            // --- STREAMING_CHUNK: 유틸리티 로깅 엔진 구현... ---
+            function appendLog(text, className = "text-slate-300") {
+                const logBox = document.getElementById('combat-log');
+                const line = document.createElement('div');
+                line.className = className;
+                line.innerHTML = text;
+                logBox.appendChild(line);
+                logBox.scrollTop = logBox.scrollHeight;
+            }
+
+            function syncHUD() {
+                document.getElementById('hud-level-text').innerText = `LV.${warrior.level} GLADIATOR`;
+                document.getElementById('hud-floor-text').innerText = `B${game.stage} DEPTHS`;
+                document.getElementById('hud-gold-text').innerText = `🪙 ${game.gold} G`;
+                
+                document.getElementById('hud-hp-val').innerText = `${warrior.hp} / ${warrior.maxHp}`;
+                document.getElementById('hud-hp-bar').style.width = `${Math.max(0, (warrior.hp / warrior.maxHp) * 100)}%`;
+                
+                document.getElementById('hud-exp-val').innerText = `${warrior.exp} / ${warrior.maxExp}`;
+                document.getElementById('hud-exp-bar').style.width = `${Math.min(100, (warrior.exp / warrior.maxExp) * 100)}%`;
+                
+                document.getElementById('potion-badge').innerText = warrior.potions;
+
+                // 스킬 버튼 활성 여부
+                const skillBtn = document.getElementById('btn-skills');
+                if (warrior.rage >= 30) {
+                    skillBtn.classList.remove('opacity-60', 'cursor-not-allowed');
+                    skillBtn.classList.add('from-cyan-500', 'to-blue-600', 'animate-pulse');
+                } else {
+                    skillBtn.classList.add('opacity-60', 'cursor-not-allowed');
+                    skillBtn.classList.remove('from-cyan-500', 'to-blue-600', 'animate-pulse');
+                }
+            }
+
+            // --- STREAMING_CHUNK: 절차적 미로 및 던전 생성기... ---
+            function createDungeon() {
+                mapGrid = [];
+                mapEntities = [];
+                isPortalOpen = false;
+                document.getElementById('portal-banner').classList.add('hidden');
+
+                // 1. 외각 벽 채우기 및 평탄화
+                for (let r = 0; r < GRID_ROWS; r++) {
+                    mapGrid[r] = [];
+                    for (let c = 0; c < GRID_COLS; c++) {
+                        if (r === 0 || r === GRID_ROWS - 1 || c === 0 || c === GRID_COLS - 1) {
+                            mapGrid[r][c] = TILE_WALL;
+                        } else {
+                            mapGrid[r][c] = TILE_FLOOR;
+                        }
+                    }
+                }
+
+                // 2. 던전 내 무작위 기둥 석상 기하학적 장애물 배치
+                for (let i = 0; i < 7; i++) {
+                    const r = Math.floor(1 + Math.random() * (GRID_ROWS - 2));
+                    const c = Math.floor(1 + Math.random() * (GRID_COLS - 2));
+                    if (r === 1 && c === 1) continue; // 스타트 지점 확보
+                    mapGrid[r][c] = TILE_WALL;
+                }
+
+                // 용사 초기 좌표
+                warrior.x = 1;
+                warrior.y = 1;
+
+                // 3. 고대의 보물 상자 배치 (1~2개)
+                const chestNum = 1 + Math.floor(Math.random() * 2);
+                for (let i = 0; i < chestNum; i++) {
+                    spawnOnBlankTile(TILE_CHEST, "🎁");
+                }
+
+                // 4. 영구 귀환 상점 안전구역 타일 배치
+                spawnOnBlankTile(TILE_SHOP, "🏪");
+
+                // 5. 다음 무한 던전 포탈 타일 배치
+                spawnOnBlankTile(TILE_PORTAL, "🌀");
+
+                // 6. 실시간 순찰하는 몬스터 수량 배치 (2~3개)
+                const monsterNum = 2 + Math.floor(Math.random() * 2);
+                for (let i = 0; i < monsterNum; i++) {
+                    spawnMonsterEntity();
+                }
+
+                syncHUD();
+                appendLog(`🛡️ 무한 지하 B${game.stage}층에 강림했습니다! 주변을 수색하세요.`, "text-cyan-400");
+            }
+
+            function spawnOnBlankTile(type, emoji) {
+                while (true) {
+                    const r = Math.floor(1 + Math.random() * (GRID_ROWS - 2));
+                    const c = Math.floor(1 + Math.random() * (GRID_COLS - 2));
+                    if (mapGrid[r][c] === TILE_FLOOR && !(r === 1 && c === 1) && !getEntityAt(c, r)) {
+                        mapEntities.push({
+                            x: c,
+                            y: r,
+                            type: type,
+                            emoji: emoji,
+                            active: true
+                        });
+                        break;
+                    }
+                }
+            }
+
+            function spawnMonsterEntity() {
+                // 라운드 난이도 가중치 산출
+                const mIndex = Math.min(monsterTemplates.length - 1, Math.floor((game.stage - 1) / 2));
+                const randIndex = Math.floor(Math.random() * (mIndex + 1));
+                const template = monsterTemplates[randIndex];
+
+                while (true) {
+                    const r = Math.floor(1 + Math.random() * (GRID_ROWS - 2));
+                    const c = Math.floor(1 + Math.random() * (GRID_COLS - 2));
+                    // 스타트 가드 세이프존 2칸 이상 거리 벌려 스폰
+                    if (mapGrid[r][c] === TILE_FLOOR && Math.hypot(c - 1, r - 1) > 2.5 && !getEntityAt(c, r)) {
+                        mapEntities.push({
+                            x: c,
+                            y: r,
+                            type: 'MONSTER',
+                            emoji: template.emoji,
+                            name: template.name,
+                            hp: template.baseHp + (game.stage - 1) * 7,
+                            maxHp: template.baseHp + (game.stage - 1) * 7,
+                            atk: template.baseAtk + (game.stage - 1) * 2,
+                            exp: template.exp + (game.stage - 1) * 2,
+                            gold: template.gold + (game.stage - 1) * 3,
+                            active: true,
+                            patrolTimer: Math.random() * 60 // 교차 패트롤용 타이머
+                        });
+                        break;
+                    }
+                }
+            }
+
+            function getEntityAt(x, y) {
+                return mapEntities.find(e => e.x === x && e.y === y && e.active);
+            }
+
+            // --- STREAMING_CHUNK: 전투 돌입 및 특수효과 파티클 정의... ---
+            function triggerFloatingText(x, y, text, color = "#ffffff") {
+                floatingTexts.push({
+                    x: x,
+                    y: y,
+                    text: text,
+                    color: color,
+                    alpha: 1,
+                    life: 45
+                });
+            }
+
+            function triggerParticles(x, y, color) {
+                for (let i = 0; i < 12; i++) {
+                    const angle = Math.random() * Math.PI * 2;
+                    const speed = 2 + Math.random() * 5;
+                    combatParticles.push({
+                        x: x,
+                        y: y,
+                        vx: Math.cos(angle) * speed,
+                        vy: Math.sin(angle) * speed,
+                        radius: 2 + Math.random() * 3,
+                        color: color,
+                        alpha: 1,
+                        decay: 0.03 + Math.random() * 0.02
+                    });
+                }
+            }
+
+            // --- STREAMING_CHUNK: 드로잉 코어 엔진 (Canvas 2D)... ---
+            function drawScene() {
+                ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+                if (game.state === 'EXPLORE') {
+                    // [1] 탐험 탐색 드로잉 모드
+                    for (let r = 0; r < GRID_ROWS; r++) {
+                        for (let c = 0; c < GRID_COLS; c++) {
+                            const tile = mapGrid[r][c];
+                            const x = c * tileSize;
+                            const y = r * tileSize;
+
+                            if (tile === TILE_WALL) {
+                                // 사각 성벽
+                                ctx.fillStyle = '#0f172a';
+                                ctx.fillRect(x + 1, y + 1, tileSize - 2, tileSize - 2);
+                                ctx.strokeStyle = '#334155';
+                                ctx.lineWidth = 1;
+                                ctx.strokeRect(x + 1, y + 1, tileSize - 2, tileSize - 2);
+                            } else {
+                                // 이동 통로 격자망
+                                ctx.fillStyle = '#090d16';
+                                ctx.fillRect(x, y, tileSize, tileSize);
+                                ctx.strokeStyle = 'rgba(51, 65, 85, 0.15)';
+                                ctx.lineWidth = 1;
+                                ctx.strokeRect(x, y, tileSize, tileSize);
+                            }
+                        }
+                    }
+
+                    // 던전 오브젝트 렌더링
+                    mapEntities.forEach(e => {
+                        if (!e.active) return;
+                        const x = e.x * tileSize + tileSize / 2;
+                        const y = e.y * tileSize + tileSize / 2;
+
+                        if (e.type === TILE_PORTAL && !isPortalOpen) {
+                            ctx.save();
+                            ctx.globalAlpha = 0.2;
+                            ctx.font = `${tileSize * 0.55}px Arial`;
+                            ctx.textAlign = 'center';
+                            ctx.textBaseline = 'middle';
+                            ctx.fillText('🌀', x, y);
+                            ctx.restore();
+                            return;
+                        }
+
+                        ctx.save();
+                        ctx.shadowBlur = e.type === 'MONSTER' ? 12 : 6;
+                        ctx.shadowColor = e.type === 'MONSTER' ? '#f43f5e' : '#f59e0b';
+                        ctx.font = `${tileSize * 0.55}px Arial`;
+                        ctx.textAlign = 'center';
+                        ctx.textBaseline = 'middle';
+                        ctx.fillText(e.emoji, x, y);
+                        ctx.restore();
+                    });
+
+                    // 플레이어 용사 렌더링
+                    ctx.save();
+                    ctx.shadowBlur = 15;
+                    ctx.shadowColor = '#06b6d4';
+                    const hX = warrior.x * tileSize + tileSize / 2;
+                    const hY = warrior.y * tileSize + tileSize / 2;
+                    ctx.font = `${tileSize * 0.6}px Arial`;
+                    ctx.textAlign = 'center';
+                    ctx.textBaseline = 'middle';
+                    ctx.fillText('👤', hX, hY);
+                    ctx.restore();
+
+                } else if (game.state === 'COMBAT') {
+                    // [2] 턴제 JRPG 전투 드로잉 모드
+                    // 콜로세움 배경 드로잉
+                    ctx.fillStyle = '#070a13';
+                    ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+                    // 백그라운드 격자선
+                    ctx.strokeStyle = 'rgba(6, 182, 212, 0.05)';
+                    ctx.lineWidth = 1;
+                    for (let x = 0; x < canvas.width; x += 40) {
+                        ctx.beginPath();
+                        ctx.moveTo(x, 0);
+                        ctx.lineTo(x, canvas.height);
+                        ctx.stroke();
+                    }
+
+                    const battleGroundY = canvas.height * 0.6;
+                    ctx.strokeStyle = '#1e293b';
+                    ctx.lineWidth = 3;
+                    ctx.beginPath();
+                    ctx.moveTo(0, battleGroundY);
+                    ctx.lineTo(canvas.width, battleGroundY);
+                    ctx.stroke();
+
+                    // 용사 JRPG식 스펙 드로잉 (왼쪽 구도)
+                    const wX = 80;
+                    const wY = battleGroundY - 40;
+
+                    ctx.save();
+                    if (warrior.combatState === 'hurting' && Math.floor(Date.now() / 80) % 2 === 0) {
+                        // 피격 깜빡임
+                    } else {
+                        ctx.shadowBlur = 15;
+                        ctx.shadowColor = '#06b6d4';
+                        ctx.fillStyle = '#e2e8f0';
+                        ctx.beginPath();
+                        ctx.arc(wX, wY, 28, 0, Math.PI * 2);
+                        ctx.fill();
+
+                        // 검의 잔흔 형태 드로잉
+                        ctx.strokeStyle = '#94a3b8';
+                        ctx.lineWidth = 5;
+                        ctx.beginPath();
+                        if (warrior.combatState === 'slashing') {
+                            ctx.moveTo(wX + 10, wY - 10);
+                            ctx.lineTo(wX + 55, wY + 15);
+                        } else {
+                            ctx.moveTo(wX + 10, wY - 5);
+                            ctx.lineTo(wX + 35, wY - 40);
+                        }
+                        ctx.stroke();
+                    }
+                    ctx.restore();
+
+                    // 몬스터 JRPG식 스펙 드로잉 (오른쪽 구도)
+                    const mX = canvas.width - 80;
+                    const mY = battleGroundY - 45;
+
+                    ctx.save();
+                    ctx.shadowBlur = 15;
+                    ctx.shadowColor = '#f43f5e';
+                    ctx.font = '65px Arial';
+                    ctx.textAlign = 'center';
+                    ctx.textBaseline = 'middle';
+                    ctx.fillText(activeCombatMonster.emoji, mX, mY);
+
+                    // 몬스터 정보 박스 HUD
+                    ctx.font = 'bold 11px Orbitron';
+                    ctx.fillStyle = '#f43f5e';
+                    ctx.fillText(activeCombatMonster.name, mX, mY - 60);
+
+                    // 체력 바
+                    const bW = 80;
+                    ctx.fillStyle = '#1e293b';
+                    ctx.fillRect(mX - bW / 2, mY - 48, bW, 6);
+                    ctx.fillStyle = '#f43f5e';
+                    ctx.fillRect(mX - bW / 2, mY - 48, bW * (activeCombatMonster.hp / activeCombatMonster.maxHp), 6);
+                    ctx.restore();
+
+                    // 참격 이펙트 오버레이
+                    if (warrior.combatState === 'slashing') {
+                        ctx.save();
+                        ctx.strokeStyle = 'rgba(255,255,255,0.6)';
+                        ctx.lineWidth = 10;
+                        ctx.beginPath();
+                        ctx.arc(wX, wY, 50, -0.2, 0.8);
+                        ctx.stroke();
+                        ctx.restore();
+                    }
+                }
+
+                // [3] 공통 플로팅 텍스트 틱 물리 및 렌더링
+                for (let i = floatingTexts.length - 1; i >= 0; i--) {
+                    const f = floatingTexts[i];
+                    f.y -= 0.8;
+                    f.alpha -= 0.02;
+                    f.life--;
+
+                    if (f.life <= 0) {
+                        floatingTexts.splice(i, 1);
+                        continue;
+                    }
+
+                    ctx.save();
+                    ctx.globalAlpha = f.alpha;
+                    ctx.fillStyle = f.color;
+                    ctx.font = 'bold 13px Orbitron';
+                    ctx.textAlign = 'center';
+                    ctx.fillText(f.text, f.x, f.y);
+                    ctx.restore();
+                }
+
+                // [4] 공통 파티클 틱 물리 및 렌더링
+                for (let i = combatParticles.length - 1; i >= 0; i--) {
+                    const p = combatParticles[i];
+                    p.x += p.vx;
+                    p.y += p.vy;
+                    p.alpha -= p.decay;
+
+                    if (p.alpha <= 0) {
+                        combatParticles.splice(i, 1);
+                        continue;
+                    }
+
+                    ctx.save();
+                    ctx.globalAlpha = p.alpha;
+                    ctx.fillStyle = p.color;
+                    ctx.beginPath();
+                    ctx.arc(p.x, p.y, p.radius, 0, Math.PI * 2);
+                    ctx.fill();
+                    ctx.restore();
+                }
+            }
+
+            // --- STREAMING_CHUNK: 필드 상호작용 및 물리 충돌 판정... ---
+            function handleFieldMove(dx, dy) {
+                if (game.state !== 'EXPLORE' || warrior.hp <= 0) return;
+
+                const nextX = warrior.x + dx;
+                const nextY = warrior.y + dy;
+
+                if (mapGrid[nextY][nextX] === TILE_WALL) return; // 벽 통과 제어
+
+                const entity = getEntityAt(nextX, nextY);
+                if (entity) {
+                    interactWithEntity(entity);
+                    return; // 인터랙션 턴 처리
+                }
+
+                // 위치 갱신
+                warrior.x = nextX;
+                warrior.y = nextY;
+                playSound('move');
+                syncHUD();
+            }
+
+            // 몬스터 실시간 패트롤 추적 물리
+            function updatePatrols() {
+                if (game.state !== 'EXPLORE') return;
+
+                mapEntities.forEach(e => {
+                    if (e.type !== 'MONSTER' || !e.active) return;
+                    e.patrolTimer--;
+
+                    if (e.patrolTimer <= 0) {
+                        e.patrolTimer = 80 + Math.random() * 40; // 다음 순찰 주기 리셋
+
+                        // 가용 통로 탐색 무작위 1칸 이동
+                        const dirs = [{ x: 0, y: -1 }, { x: 0, y: 1 }, { x: -1, y: 0 }, { x: 1, y: 0 }];
+                        const dir = dirs[Math.floor(Math.random() * dirs.length)];
+                        
+                        const nX = e.x + dir.x;
+                        const nY = e.y + dir.y;
+
+                        if (mapGrid[nY][nX] === TILE_FLOOR && !getEntityAt(nX, nY)) {
+                            // 플레이어와 즉시 조우 판정
+                            if (nX === warrior.x && nY === warrior.y) {
+                                e.x = nX;
+                                e.y = nY;
+                                interactWithEntity(e);
+                            } else {
+                                e.x = nX;
+                                e.y = nY;
+                            }
+                        }
+                    }
+                });
+            }
+
+            function interactWithEntity(e) {
+                if (e.type === 'MONSTER') {
+                    // JRPG 전투 화면 전환 개시
+                    activeCombatMonster = e;
+                    game.state = 'COMBAT';
+                    
+                    // 패드 전환
+                    document.getElementById('explore-pad').classList.add('hidden');
+                    document.getElementById('battle-pad').classList.remove('hidden');
+
+                    playSound('hit');
+                    appendLog(`⚔️ 야생의 <strong>[${e.name}]</strong>(이)가 기습을 개시했습니다!`, "text-rose-400");
+                    syncHUD();
+                } else if (e.type === TILE_CHEST) {
+                    playSound('coin');
+                    e.active = false;
+                    const bonus = 15 + Math.floor(Math.random() * 15);
+                    game.gold += bonus;
+                    triggerFloatingText(e.x * tileSize + tileSize / 2, e.y * tileSize, `+${bonus}G`, '#fbbf24');
+                    appendLog(`🎁 오래된 성궤를 열었습니다! 🪙 <strong>${bonus} G</strong>를 수집했습니다.`, "text-yellow-300");
+                } else if (e.type === TILE_SHOP) {
+                    openMerchantShop();
+                } else if (e.type === TILE_PORTAL) {
+                    if (isPortalOpen) {
+                        playSound('nextfloor');
+                        game.stage++;
+                        createDungeon();
+                    } else {
+                        appendLog(`🌀 차원 포탈의 마법 해제 문양이 굳게 닫혀있습니다! 몬스터를 먼저 섬멸하십시오.`, "text-cyan-400");
+                    }
+                }
+                syncHUD();
+            }
+
+            // --- STREAMING_CHUNK: 전투 지배 제어 모듈 (JRPG Combat)... ---
+            
+            // 아군 일반 공격 (Slash)
+            function executePlayerSlash() {
+                if (game.state !== 'COMBAT' || warrior.combatState !== 'idle') return;
+
+                warrior.combatState = 'slashing';
+                warrior.combatTimer = 0;
+                playSound('slash');
+
+                const damage = Math.floor(warrior.atk * (0.85 + Math.random() * 0.3));
+                activeCombatMonster.hp = Math.max(0, activeCombatMonster.hp - damage);
+                
+                // 분노(Rage) 획득
+                warrior.rage = Math.min(100, warrior.rage + 10);
+
+                triggerParticles(canvas.width - 80, canvas.height * 0.6 - 45, '#f43f5e');
+                triggerFloatingText(canvas.width - 80, canvas.height * 0.6 - 90, `-${damage}`, '#f43f5e');
+                appendLog(`⚔️ 용사의 검 베기! [${activeCombatMonster.name}]에게 <strong>${damage}</strong> 피해를 가했습니다.`);
+
+                if (activeCombatMonster.hp <= 0) {
+                    setTimeout(handleCombatVictory, 500);
+                } else {
+                    setTimeout(executeMonsterCounter, 600);
+                }
+                syncHUD();
+            }
+
+            // 아군 타이밍 받아치기 (Parry / Guard)
+            function executePlayerParry() {
+                if (game.state !== 'COMBAT' || warrior.combatState !== 'idle') return;
+
+                warrior.combatState = 'guarding';
+                warrior.combatTimer = 0;
+                playSound('guard');
+                appendLog(`🛡️ 방패 가드를 단단히 올려 굳히기 태세에 도입했습니다.`);
+
+                // 방어 자세 시, 즉시 적의 공격 가드가 성립
+                setTimeout(executeMonsterCounter, 200);
+            }
+
+            // 아군 필살기 (Flame Strike)
+            function executePlayerSkill() {
+                if (game.state !== 'COMBAT' || warrior.combatState !== 'idle' || warrior.rage < 30) return;
+
+                warrior.rage -= 30;
+                warrior.combatState = 'slashing';
+                warrior.combatTimer = 0;
+                playSound('slash');
+
+                // 무조건 큰 광역 고정 크리티컬 피해
+                const skillDmg = Math.floor(warrior.atk * 1.8);
+                activeCombatMonster.hp = Math.max(0, activeCombatMonster.hp - skillDmg);
+
+                triggerParticles(canvas.width - 80, canvas.height * 0.6 - 45, '#f59e0b');
+                triggerFloatingText(canvas.width - 80, canvas.height * 0.6 - 90, `CRITICAL -${skillDmg}`, '#f59e0b');
+                appendLog(`🔥 <strong>[플레임 스트라이크]</strong> 폭발을 내리쳐 <strong>${skillDmg}</strong>의 극심한 피해를 폭발시켰습니다!`, "text-amber-400");
+
+                if (activeCombatMonster.hp <= 0) {
+                    setTimeout(handleCombatVictory, 500);
+                } else {
+                    setTimeout(executeMonsterCounter, 600);
+                }
+                syncHUD();
+            }
+
+            // 포션 사용
+            function consumeCombatPotion() {
+                if (warrior.potions <= 0 || warrior.hp <= 0) return;
+
+                warrior.potions--;
+                playSound('heal');
+                const healAmt = 25;
+                warrior.hp = Math.min(warrior.maxHp, warrior.hp + healAmt);
+                triggerFloatingText(80, canvas.height * 0.6 - 90, `+${healAmt}`, '#10b981');
+                appendLog(`🧪 신비한 엘릭서 포션을 복용하여 생명 <strong>${healAmt} HP</strong>를 보충했습니다.`, "text-emerald-400");
+                
+                // 만약 전투 상황이었을 경우, 보정이 끝나고 몬스터가 들이침
+                if (game.state === 'COMBAT') {
+                    setTimeout(executeMonsterCounter, 600);
+                }
+                syncHUD();
+            }
+
+            // 적 몬스터의 자동 반격 인공지능
+            function executeMonsterCounter() {
+                if (!activeCombatMonster || activeCombatMonster.hp <= 0 || warrior.hp <= 0) return;
+
+                playSound('hit');
+                const rawAtk = Math.floor(activeCombatMonster.atk * (0.8 + Math.random() * 0.4));
+                
+                let actualDmg = rawAtk;
+
+                if (warrior.combatState === 'guarding') {
+                    // 방어 자세일 때 75% 대폭 감쇄 성립
+                    actualDmg = Math.max(1, Math.floor(rawAtk * 0.25) - warrior.def);
+                    playSound('parry');
+                    appendLog(`🛡️ <strong>완벽한 가드 방어!</strong> 몬스터의 기습 충격을 흘리고 피해를 <strong>${actualDmg}</strong>로 흡수했습니다.`, "text-amber-400");
+                    triggerParticles(80, canvas.height * 0.6 - 40, '#f59e0b');
+                    
+                    // 패링에 따른 보정 분노 충전 (+15)
+                    warrior.rage = Math.min(100, warrior.rage + 15);
+                } else {
+                    // 일반 무방비 타격 시 영구 고정 방어만큼만 차감
+                    actualDmg = Math.max(1, rawAtk - warrior.def);
+                    warrior.combatState = 'hurting';
+                    warrior.combatTimer = 0;
+                    appendLog(`💥 피격 발생! [${activeCombatMonster.name}]의 무자비한 공격으로 <strong>${actualDmg}</strong> 피해를 수여받았습니다.`, "text-rose-400");
+                    triggerParticles(80, canvas.height * 0.6 - 40, '#f43f5e');
+                }
+
+                warrior.hp = Math.max(0, warrior.hp - actualDmg);
+                triggerFloatingText(80, canvas.height * 0.6 - 90, `-${actualDmg}`, '#ef4444');
+                syncHUD();
+                
+                // 전사 소멸 사망 체크
+                if (warrior.hp <= 0) {
+                    setTimeout(handleGameOver, 600);
+                }
+            }
+
+            // JRPG 전투 최종 승리 보상 처리
+            function handleCombatVictory() {
+                playSound('coin');
+                activeCombatMonster.active = false; // 필드 격파 처리
+                game.kills++;
+                game.gold += activeCombatMonster.gold;
+                warrior.exp += activeCombatMonster.exp;
+
+                appendLog(`🏆 전투 승리! [${activeCombatMonster.name}]의 영혼을 격파하여 🪙 <strong>${activeCombatMonster.gold}G</strong> / ✨ <strong>EXP ${activeCombatMonster.exp}</strong>를 흡수했습니다.`, "text-yellow-400");
+
+                // 경험치 레벨업 제어 루프
+                while (warrior.exp >= warrior.maxExp) {
+                    warrior.exp -= warrior.maxExp;
+                    warrior.level++;
+                    warrior.maxHp = Math.floor(warrior.maxHp * 1.25);
+                    warrior.atk = Math.floor(warrior.atk * 1.2) + 1;
+                    warrior.maxExp = Math.floor(warrior.maxExp * 1.45);
+                    warrior.hp = warrior.maxHp; // 풀 라이프 충전
+                    playSound('heal');
+                    appendLog(`🎉 <strong>LEVEL UP!</strong> 맹렬한 용사의 수준이 전장의 지배자 레벨 ${warrior.level}(으)로 거듭났습니다!`, "text-yellow-300");
+                }
+
+                // 포탈 해금 판정 체크
+                checkDungeonPortalLock();
+
+                // 탐험 모드로 복귀 및 가상 패드 교체
+                activeCombatMonster = null;
+                game.state = 'EXPLORE';
+                document.getElementById('explore-pad').classList.remove('hidden');
+                document.getElementById('battle-pad').classList.add('hidden');
+                syncHUD();
+            }
+
+            function checkDungeonPortalLock() {
+                const aliveMonsters = mapEntities.filter(e => e.type === 'MONSTER' && e.active).length;
+                if (aliveMonsters === 0 && !isPortalOpen) {
+                    isPortalOpen = true;
+                    playSound('heal');
+                    document.getElementById('portal-banner').classList.remove('hidden');
+                    appendLog(`🌀 차원 포탈의 봉인이 정화되었습니다! B${game.stage}층 게이트 활성화 완료.`, "text-cyan-300");
+                }
+            }
+
+            // --- STREAMING_CHUNK: 상인 셸터 강화 상점 조작... ---
+            function openMerchantShop() {
+                document.getElementById('shop-gold-val').innerText = game.gold;
+                document.getElementById('shop-atk-cost').innerText = `🪙 ${game.upgradeCosts.atk}G`;
+                document.getElementById('shop-def-cost').innerText = `🪙 ${game.upgradeCosts.def}G`;
+                document.getElementById('shop-pot-cost').innerText = `🪙 ${game.upgradeCosts.pot}G`;
+
+                document.getElementById('shop-screen').classList.remove('hidden');
+                appendLog(`🏪 셸터 방랑상인이 홀로그램 예쁜 네온 빛 밑에서 속삭입니다.`, "text-amber-400");
+            }
+
+            function closeMerchantShop() {
+                document.getElementById('shop-screen').classList.add('hidden');
+                appendLog(`🏪 상점과의 거래를 완료했습니다. 모험을 재개합니다.`);
+            }
+
+            // 칼 강화 구매
+            document.getElementById('shop-buy-atk').addEventListener('click', () => {
+                if (game.gold >= game.upgradeCosts.atk) {
+                    game.gold -= game.upgradeCosts.atk;
+                    warrior.atk += 4;
+                    game.upgradeCosts.atk = Math.floor(game.upgradeCosts.atk * 1.4);
+                    playSound('coin');
+                    openMerchantShop(); // 갱신 리프레시
+                    appendLog(`⚔️ 무기가 강화되었습니다! 공격 성능 영구 <strong>+4</strong> 상승!`, "text-yellow-400");
+                } else {
+                    appendLog(`❌ 상인이 고개를 저으며 골드가 모자라다고 지적합니다.`, "text-slate-400");
+                }
+                syncHUD();
+            });
+
+            // 갑옷 방어 구매
+            document.getElementById('shop-buy-def').addEventListener('click', () => {
+                if (game.gold >= game.upgradeCosts.def) {
+                    game.gold -= game.upgradeCosts.def;
+                    warrior.def += 1;
+                    game.upgradeCosts.def = Math.floor(game.upgradeCosts.def * 1.45);
+                    playSound('coin');
+                    openMerchantShop();
+                    appendLog(`🛡️ 고대 용의 은빛 리벳을 덧대어 받는 모든 피해량 영구 <strong>-1</strong> 고정 차단!`, "text-yellow-400");
+                } else {
+                    appendLog(`❌ 상인이 고개를 저으며 골드가 모자라다고 지적합니다.`, "text-slate-400");
+                }
+                syncHUD();
+            });
+
+            // 포션 구매
+            document.getElementById('shop-buy-pot').addEventListener('click', () => {
+                if (game.gold >= game.upgradeCosts.pot) {
+                    game.gold -= game.upgradeCosts.pot;
+                    warrior.potions++;
+                    playSound('heal');
+                    openMerchantShop();
+                    appendLog(`🧪 치유의 포션을 한 병 추가 충전했습니다. (보유: ${warrior.potions}개)`, "text-emerald-400");
+                } else {
+                    appendLog(`❌ 상인이 고개를 저으며 골드가 모자라다고 지적합니다.`, "text-slate-400");
+                }
+                syncHUD();
+            });
+
+            // --- STREAMING_CHUNK: 게임오버 및 부활 시스템... ---
+            function handleGameOver() {
+                document.getElementById('go-floor').innerText = `B${game.stage} DEPTHS`;
+                document.getElementById('go-kills').innerText = `${game.kills} MONSTERS`;
+                document.getElementById('gameover-screen').classList.remove('hidden');
+                appendLog(`💀 전투에서 기력을 모두 상실하여 쓰러졌습니다... 영혼이 정화됩니다.`, "text-rose-500");
+            }
+
+            function restartNewGame() {
+                game = {
+                    state: 'EXPLORE',
+                    stage: 1,
+                    gold: 30,
+                    kills: 0,
+                    upgradeCosts: { atk: 25, def: 35, pot: 15 }
+                };
+
+                warrior = {
+                    x: 1,
+                    y: 1,
+                    level: 1,
+                    hp: 40,
+                    maxHp: 40,
+                    atk: 8,
+                    def: 0,
+                    exp: 0,
+                    maxExp: 15,
+                    potions: 1,
+                    rage: 0,
+                    combatState: 'idle',
+                    combatTimer: 0,
+                    guardActive: false
+                };
+
+                document.getElementById('gameover-screen').classList.add('hidden');
+                document.getElementById('combat-log').innerHTML = `<div class="text-cyan-400 font-bold">🛡️ 다시 한 번 용기 내어 가상 네온 던전 입구에 섰습니다!</div>`;
+                
+                // 가상 패드 초기 셋업
+                document.getElementById('explore-pad').classList.remove('hidden');
+                document.getElementById('battle-pad').classList.add('hidden');
+
+                createDungeon();
+            }
+
+            // --- STREAMING_CHUNK: 이벤트 리스너 통합 및 프레임 틱 스타트... ---
+            
+            // 키보드 조작 매핑
+            window.addEventListener('keydown', (e) => {
+                if (document.getElementById('start-screen').classList.contains('hidden') === false) return;
+                if (document.getElementById('shop-screen').classList.contains('hidden') === false) return;
+                if (document.getElementById('gameover-screen').classList.contains('hidden') === false) return;
+
+                if (game.state === 'EXPLORE') {
+                    if (e.key === 'ArrowUp' || e.key === 'w' || e.key === 'W') handleFieldMove(0, -1);
+                    if (e.key === 'ArrowDown' || e.key === 's' || e.key === 'S') handleFieldMove(0, 1);
+                    if (e.key === 'ArrowLeft' || e.key === 'a' || e.key === 'A') handleFieldMove(-1, 0);
+                    if (e.key === 'ArrowRight' || e.key === 'd' || e.key === 'D') handleFieldMove(1, 0);
+                }
+            });
+
+            // 가상 방향 D-Pad 할당
+            document.getElementById('btn-up').addEventListener('click', () => handleFieldMove(0, -1));
+            document.getElementById('btn-down').addEventListener('click', () => handleFieldMove(0, 1));
+            document.getElementById('btn-left').addEventListener('click', () => handleFieldMove(-1, 0));
+            document.getElementById('btn-right').addEventListener('click', () => handleFieldMove(1, 0));
+
+            // 전투 스페셜 명령어 할당
+            document.getElementById('btn-slash').addEventListener('click', executePlayerSlash);
+            document.getElementById('btn-parry').addEventListener('click', executePlayerParry);
+            document.getElementById('btn-skills').addEventListener('click', executePlayerSkill);
+
+            // 공통 물약 복용
+            document.getElementById('btn-potion').addEventListener('click', consumeCombatPotion);
+
+            // 오버레이 단추 인터랙션
+            document.getElementById('btn-shop-close').addEventListener('click', closeMerchantShop);
+            document.getElementById('btn-start').addEventListener('click', () => {
+                document.getElementById('start-screen').classList.add('hidden');
+                audioCtx.resume();
+                game.state = 'EXPLORE';
+                createDungeon();
+            });
+            document.getElementById('btn-retry').addEventListener('click', restartNewGame);
+
+            // 프레임 구동 상태 틱 처리 루프
+            function frameTick() {
+                // 실시간 전투 시 전사 피격/행동 모션 타이머 관리
+                if (game.state === 'COMBAT' && warrior.combatState !== 'idle') {
+                    warrior.combatTimer++;
+                    if (warrior.combatTimer > 15) {
+                        warrior.combatState = 'idle';
+                        warrior.combatTimer = 0;
+                    }
+                }
+
+                updatePatrols();
+                drawScene();
+                requestAnimationFrame(frameTick);
+            }
+
+            // 최초 무한 루프 시동
+            frameTick();
+        })();
+    </script>
+</body>
+</html>
